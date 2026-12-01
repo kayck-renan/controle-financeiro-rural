@@ -52,4 +52,8 @@ urlpatterns = [
     # Inativação / Reativação de Movimentos de Contas
     path("api/movimentos/inativar/<int:id>/", views.api_movimento_inativar, name="api_movimento_inativar"),
     path("api/movimentos/reativar/<int:id>/", views.api_movimento_reativar, name="api_movimento_reativar"),
+
+    # Etapa 3: Consulta Inteligente com RAG (Simples e Embeddings)
+    path("consulta-rag/", views.consulta_rag_view, name="consulta_rag"),
+    path("api/consulta-rag/", views.api_consulta_rag, name="api_consulta_rag"),
 ]

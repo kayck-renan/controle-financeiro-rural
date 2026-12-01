@@ -1119,3 +1119,66 @@ def api_github_commit(request):
     dados = obter_info_commit_github(forcar_atualizacao=forcar)
     return JsonResponse(dados)
 
+
+# ==============================================================================
+# 3ª ETAPA: CONSULTA INTELIGENTE AO BANCO DE DADOS COM RAG (SIMPLES E EMBEDDINGS)
+# ==============================================================================
+
+@never_cache
+@login_required(login_url='extrator_fiscal:login')
+def consulta_rag_view(request):
+    """Renderiza a tela de Consulta com Agente Inteligente RAG (Simples e Embeddings)."""
+    chave_servidor = os.environ.get("GEMINI_API_KEY", "").strip()
+    chave_sessao = request.session.get("gemini_api_key", "").strip()
+    tem_chave = bool(chave_sessao or chave_servidor)
+    nome_usuario = request.user.get_full_name() or request.user.username
+
+    context = {
+        "pagina_ativa": "consulta_rag",
+        "usuario_logado": nome_usuario,
+        "tem_chave_ativa": tem_chave,
+        "total_pessoas": Pessoas.objects.count(),
+        "total_classificacoes": Classificacao.objects.count(),
+        "total_movimentos": MovimentoContas.objects.count(),
+        "total_parcelas": ParcelaContas.objects.count(),
+    }
+    return render(request, "extrator_fiscal/consulta_rag.html", context)
+
+
+@never_cache
+@csrf_exempt
+@login_required(login_url='extrator_fiscal:login')
+def api_consulta_rag(request):
+    """
+    Endpoint da 3ª Etapa: recebe uma pergunta sobre o banco de dados e executa
+    RAG Simples (lexical) e/ou RAG Embeddings (semântica vetorial) com resposta via LLM.
+    """
+    if request.method != "POST":
+        return JsonResponse({"sucesso": False, "erro": "Método não permitido."}, status=405)
+
+    try:
+        if request.content_type and "application/json" in request.content_type:
+            dados = json.loads(request.body.decode("utf-8"))
+        else:
+            dados = request.POST
+    except Exception as exc:
+        return JsonResponse({"sucesso": False, "erro": f"Requisição inválida: {exc}"}, status=400)
+
+    pergunta = (dados.get("pergunta") or "").strip()
+    modo = (dados.get("modo") or "ambos").strip().lower()
+    if modo not in ("simples", "embeddings", "ambos"):
+        modo = "ambos"
+
+    if not pergunta:
+        return JsonResponse({"sucesso": False, "erro": "Digite uma pergunta referente ao Banco de Dados."}, status=400)
+
+    try:
+        from .rag_service import RuralRAGService
+        api_key = request.session.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY")
+        resultado = RuralRAGService.consultar(pergunta=pergunta, modo=modo, api_key=api_key)
+        return JsonResponse({"sucesso": True, **resultado})
+    except Exception as exc:
+        logger.exception("Erro ao processar consulta RAG:")
+        return JsonResponse({"sucesso": False, "erro": f"Erro na consulta RAG: {exc}"}, status=500)
+
+
