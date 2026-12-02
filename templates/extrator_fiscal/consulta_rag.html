@@ -1,0 +1,341 @@
+{% extends "extrator_fiscal/base.html" %}
+{% load static %}
+
+{% block title %}Consulta com RAG (IA) | Controle Financeiro Rural{% endblock %}
+
+{% block content %}
+<div class="content-container">
+
+  <!-- Cabeçalho da Página -->
+  <div class="page-header">
+    <div>
+      <h1 class="page-title">Consulta Inteligente com RAG (3ª Etapa)</h1>
+      <p class="page-subtitle">Agente Inteligente para perguntas sobre o Banco de Dados usando RAG Simples (Lexical) e RAG Embeddings (Semântica) com retorno elaborado via LLM.</p>
+    </div>
+  </div>
+
+  <!-- Indicadores da Base Indexada no Banco de Dados -->
+  <div class="metric-grid" style="margin-bottom: 1.25rem;">
+    <div class="metric-card">
+      <div class="metric-header">
+        <span class="metric-label">Pessoas Indexadas</span>
+        <span class="metric-tag tag-neutral">BD</span>
+      </div>
+      <div class="metric-value">{{ total_pessoas }}</div>
+      <div class="metric-desc">Fornecedores, clientes e faturados</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-header">
+        <span class="metric-label">Classificações</span>
+        <span class="metric-tag tag-neutral">BD</span>
+      </div>
+      <div class="metric-value">{{ total_classificacoes }}</div>
+      <div class="metric-desc">Categorias de despesas e receitas</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-header">
+        <span class="metric-label">Movimentos</span>
+        <span class="metric-tag tag-income">BD</span>
+      </div>
+      <div class="metric-value">{{ total_movimentos }}</div>
+      <div class="metric-desc">Contas a pagar e receber lançadas</div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-header">
+        <span class="metric-label">Parcelas</span>
+        <span class="metric-tag tag-warning">BD</span>
+      </div>
+      <div class="metric-value">{{ total_parcelas }}</div>
+      <div class="metric-desc">Duplicatas e vencimentos registrados</div>
+    </div>
+  </div>
+
+  <!-- Card de Pergunta ao Banco de Dados -->
+  <div class="card" style="margin-bottom: 1.5rem;">
+    <div class="card-inner-header" style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:0.75rem;">
+      <div>
+        <h2 class="card-inner-title">Pergunte ao Banco de Dados</h2>
+        <p class="card-inner-desc">Digite sua pergunta em linguagem natural para consultar os registros reais via RAG Simples e RAG Embeddings.</p>
+      </div>
+      <span class="status-pill-subtle {% if tem_chave_ativa %}pill-income{% else %}tag-neutral{% endif %}">
+        {% if tem_chave_ativa %}Gemini LLM Configurado{% else %}Modo Local Resiliente{% endif %}
+      </span>
+    </div>
+
+    <form id="form-rag-consulta" class="rag-form">
+      <div class="form-group" style="margin-bottom: 0.9rem;">
+        <label for="rag-pergunta">Sua pergunta referente ao Banco de Dados:</label>
+        <textarea
+          id="rag-pergunta"
+          class="rag-textarea"
+          rows="3"
+          placeholder="Ex.: Quais gastos tivemos com manutenção de trator ou peças de máquinas? Qual o valor total e o fornecedor?"
+          required
+        ></textarea>
+      </div>
+
+      <!-- Sugestões Rápidas -->
+      <div class="rag-suggestions">
+        <span class="rag-suggestions-label">Exemplos:</span>
+        <button type="button" class="rag-chip" data-query="Quais gastos tivemos com manutenção de trator ou máquinas?">
+          Manutenção de trator / máquinas
+        </button>
+        <button type="button" class="rag-chip" data-query="Quais são as contas a pagar e a receber da Fazenda Santa Helena?">
+          Contas da Fazenda Santa Helena
+        </button>
+        <button type="button" class="rag-chip" data-query="Qual o resumo geral de contas a pagar, contas a receber e saldo?">
+          Resumo financeiro e saldo
+        </button>
+        <button type="button" class="rag-chip" data-query="Quais fornecedores estão cadastrados no banco de dados?">
+          Fornecedores cadastrados
+        </button>
+      </div>
+
+      <!-- Seleção de Modo e Botão de Envio -->
+      <div class="rag-controls-row">
+        <div class="rag-mode-group" role="group" aria-label="Modo de busca RAG">
+          <button type="button" class="rag-mode-btn active" data-mode="ambos">
+            Comparar Ambos (Simples + Semântica)
+          </button>
+          <button type="button" class="rag-mode-btn" data-mode="simples">
+            RAG Simples (25%)
+          </button>
+          <button type="button" class="rag-mode-btn" data-mode="embeddings">
+            RAG Embeddings / Semântica (35%)
+          </button>
+        </div>
+
+        <button type="submit" id="btn-rag-consultar" class="btn-primary">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+          <span>Consultar com Agente RAG</span>
+        </button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Loading -->
+  <div id="rag-loading" class="card loading-card hidden" style="margin-bottom: 1.5rem;">
+    <div class="spinner"></div>
+    <div class="loading-text">
+      <h3>Consultando Banco de Dados com Agente RAG...</h3>
+      <p>Recuperando registros relevantes e elaborando resposta com LLM.</p>
+    </div>
+  </div>
+
+  <!-- Área de Resultados (RAG Simples e RAG Embeddings) -->
+  <div id="rag-resultados" class="rag-results-grid hidden">
+
+    <!-- Painel 1: RAG SIMPLES -->
+    <section id="panel-rag-simples" class="card rag-result-card hidden">
+      <div class="rag-card-header">
+        <div>
+          <span class="rag-badge rag-badge-simple">RAG SIMPLES • BUSCA LEXICAL (25%)</span>
+          <h3 class="rag-card-title">Retorno da Busca Simples</h3>
+        </div>
+        <div class="rag-meta-tags">
+          <span id="simples-tempo" class="metric-tag tag-neutral">0 ms</span>
+        </div>
+      </div>
+
+      <div id="simples-meta-info" class="rag-submeta"></div>
+
+      <div class="rag-llm-box">
+        <div class="rag-llm-label">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
+          <span>Resposta Elaborada com LLM</span>
+        </div>
+        <div id="simples-resposta" class="rag-llm-answer"></div>
+      </div>
+
+      <div class="rag-docs-section">
+        <h4 class="rag-docs-title">Registros Recuperados (Contexto Lexical)</h4>
+        <div id="simples-docs" class="rag-docs-list"></div>
+      </div>
+    </section>
+
+    <!-- Painel 2: RAG EMBEDDINGS (SEMÂNTICA) -->
+    <section id="panel-rag-embeddings" class="card rag-result-card hidden">
+      <div class="rag-card-header">
+        <div>
+          <span class="rag-badge rag-badge-semantic">RAG EMBEDDINGS • BUSCA SEMÂNTICA (35%)</span>
+          <h3 class="rag-card-title">Retorno da Busca Semântica</h3>
+        </div>
+        <div class="rag-meta-tags">
+          <span id="embeddings-tempo" class="metric-tag tag-neutral">0 ms</span>
+        </div>
+      </div>
+
+      <div id="embeddings-meta-info" class="rag-submeta"></div>
+      <div id="embeddings-aviso" class="rag-aviso hidden"></div>
+
+      <div class="rag-llm-box rag-llm-box-semantic">
+        <div class="rag-llm-label">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a4 4 0 0 1 4 4c0 1.95-1.4 3.58-3.25 3.93L12 22l-.75-12.07A4.001 4.001 0 0 1 12 2z"></path></svg>
+          <span>Resposta Elaborada com LLM (Contexto Semântico)</span>
+        </div>
+        <div id="embeddings-resposta" class="rag-llm-answer"></div>
+      </div>
+
+      <div class="rag-docs-section">
+        <h4 class="rag-docs-title">Registros Recuperados por Similaridade de Cosseno</h4>
+        <div id="embeddings-docs" class="rag-docs-list"></div>
+      </div>
+    </section>
+
+  </div>
+
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  const form = document.getElementById('form-rag-consulta');
+  const inputPergunta = document.getElementById('rag-pergunta');
+  const btnConsultar = document.getElementById('btn-rag-consultar');
+  const loadingBox = document.getElementById('rag-loading');
+  const resultadosGrid = document.getElementById('rag-resultados');
+
+  const panelSimples = document.getElementById('panel-rag-simples');
+  const panelEmbeddings = document.getElementById('panel-rag-embeddings');
+
+  const modeButtons = document.querySelectorAll('.rag-mode-btn');
+  const suggestionChips = document.querySelectorAll('.rag-chip');
+
+  let modoAtual = 'ambos';
+
+  modeButtons.forEach(btn => {
+    btn.addEventListener('click', () => {
+      modeButtons.forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      modoAtual = btn.dataset.mode;
+    });
+  });
+
+  suggestionChips.forEach(chip => {
+    chip.addEventListener('click', () => {
+      inputPergunta.value = chip.dataset.query || chip.textContent.trim();
+      inputPergunta.focus();
+    });
+  });
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function formatarRespostaLLM(texto) {
+    let html = escapeHtml(texto || '');
+    html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+    html = html.replace(/\*(.+?)\*/g, '<em>$1</em>');
+    html = html.replace(/\n/g, '<br>');
+    return html;
+  }
+
+  function renderDocumentos(container, docs, isSemantic) {
+    if (!docs || docs.length === 0) {
+      container.innerHTML = '<p class="rag-empty-docs">Nenhum documento recuperado.</p>';
+      return;
+    }
+
+    container.innerHTML = docs.map(doc => {
+      const scoreLabel = isSemantic
+        ? `Similaridade: ${(Number(doc.score) || 0).toFixed(4)}`
+        : `Score Lexical: ${doc.score}`;
+
+      const termosHtml = (!isSemantic && Array.isArray(doc.matched_terms) && doc.matched_terms.length)
+        ? `<div class="rag-doc-terms">Termos: ${doc.matched_terms.map(t => `<code>${escapeHtml(t)}</code>`).join(' ')}</div>`
+        : '';
+
+      return `
+        <div class="rag-doc-item">
+          <div class="rag-doc-top">
+            <span class="rag-doc-table">${escapeHtml(doc.tabela)} #${escapeHtml(doc.registro_id)}</span>
+            <span class="rag-doc-score">${escapeHtml(scoreLabel)}</span>
+          </div>
+          <div class="rag-doc-title">${escapeHtml(doc.titulo)}</div>
+          <div class="rag-doc-content">${escapeHtml(doc.conteudo)}</div>
+          ${termosHtml}
+        </div>
+      `;
+    }).join('');
+  }
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const pergunta = inputPergunta.value.trim();
+    if (!pergunta) {
+      if (typeof showToast === 'function') showToast('Digite uma pergunta referente ao Banco de Dados.', 'error');
+      return;
+    }
+
+    btnConsultar.disabled = true;
+    loadingBox.classList.remove('hidden');
+    resultadosGrid.classList.add('hidden');
+    panelSimples.classList.add('hidden');
+    panelEmbeddings.classList.add('hidden');
+
+    try {
+      const resp = await fetch("{% url 'extrator_fiscal:api_consulta_rag' %}", {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pergunta, modo: modoAtual }),
+      });
+
+      const data = await resp.json();
+      if (!resp.ok || !data.sucesso) {
+        throw new Error(data.erro || 'Falha ao consultar o agente RAG.');
+      }
+
+      resultadosGrid.classList.remove('hidden');
+      resultadosGrid.classList.toggle('single-column', modoAtual !== 'ambos');
+
+      if (data.rag_simples) {
+        const s = data.rag_simples;
+        panelSimples.classList.remove('hidden');
+        document.getElementById('simples-tempo').textContent = `${s.tempo_busca_ms} ms`;
+        const tokensStr = (s.tokens_consulta || []).join(', ') || 'nenhum';
+        document.getElementById('simples-meta-info').innerHTML =
+          `<span><strong>LLM:</strong> ${escapeHtml(s.llm_modo)}</span>` +
+          `<span><strong>Palavras-chave:</strong> <code>${escapeHtml(tokensStr)}</code></span>`;
+        document.getElementById('simples-resposta').innerHTML = formatarRespostaLLM(s.resposta);
+        renderDocumentos(document.getElementById('simples-docs'), s.documentos_recuperados, false);
+      }
+
+      if (data.rag_embeddings) {
+        const em = data.rag_embeddings;
+        panelEmbeddings.classList.remove('hidden');
+        document.getElementById('embeddings-tempo').textContent = `${em.tempo_busca_ms} ms`;
+        document.getElementById('embeddings-meta-info').innerHTML =
+          `<span><strong>Motor Vetorial:</strong> ${escapeHtml(em.motor_embedding)} (${em.dimensao_vetor} dims)</span>` +
+          `<span><strong>LLM:</strong> ${escapeHtml(em.llm_modo)}</span>`;
+
+        const avisoEl = document.getElementById('embeddings-aviso');
+        if (em.aviso_embedding) {
+          avisoEl.textContent = em.aviso_embedding;
+          avisoEl.classList.remove('hidden');
+        } else {
+          avisoEl.classList.add('hidden');
+        }
+
+        document.getElementById('embeddings-resposta').innerHTML = formatarRespostaLLM(em.resposta);
+        renderDocumentos(document.getElementById('embeddings-docs'), em.documentos_recuperados, true);
+      }
+    } catch (err) {
+      if (typeof showToast === 'function') {
+        showToast(err.message || 'Erro ao consultar o agente RAG.', 'error');
+      } else {
+        alert(err.message || 'Erro ao consultar o agente RAG.');
+      }
+    } finally {
+      loadingBox.classList.add('hidden');
+      btnConsultar.disabled = false;
+    }
+  });
+});
+</script>
+{% endblock %}

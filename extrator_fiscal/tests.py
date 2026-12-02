@@ -101,3 +101,89 @@ class Etapa2BusinessRulesTestCase(TestCase):
         )
         mov.classificacoes.add(self.despesa1, self.despesa2)
         self.assertEqual(mov.classificacoes.count(), 2)
+
+
+class Etapa3RAGConsultaTestCase(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username='ragtester', password='password123')
+        self.client = Client()
+        self.client.login(username='ragtester', password='password123')
+
+        self.fornecedor = Pessoas.objects.create(
+            razao_social='IGUAÇU MAQUINAS AGRICOLAS LTDA',
+            cpf_cnpj='33.656.729/0023-85',
+            tipo='FORNECEDOR',
+            status='ATIVO'
+        )
+        self.despesa = Classificacao.objects.create(
+            descricao='MANUTENÇÃO E OPERAÇÃO',
+            tipo='DESPESA',
+            status='ATIVO'
+        )
+        self.mov = MovimentoContas.objects.create(
+            tipo='APAGAR',
+            pessoa=self.fornecedor,
+            documento_numero='000.084.682',
+            data_emissao='2025-09-19',
+            valor_total=Decimal('3086.75'),
+            descricao='GRAXA DE POLIUREIA MP SD 400G, ROLAMENTOS',
+            status='ATIVO'
+        )
+        self.mov.classificacoes.add(self.despesa)
+        ParcelaContas.objects.create(
+            movimento=self.mov,
+            identificacao='ÚNICA',
+            numero_parcela=1,
+            data_vencimento='2025-10-17',
+            valor=Decimal('3086.75'),
+            status='ATIVO',
+            status_pagamento='PENDENTE'
+        )
+
+    def test_tela_consulta_rag_carrega(self):
+        """Tela da 3ª Etapa deve responder 200 e exibir os modos de RAG."""
+        res = self.client.get('/consulta-rag/')
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, 'Consulta Inteligente com RAG')
+        self.assertContains(res, 'RAG Simples')
+        self.assertContains(res, 'RAG Embeddings')
+
+    def test_api_consulta_rag_simples_e_embeddings(self):
+        """API RAG deve retornar resultados para busca simples (lexical) e semântica (embeddings)."""
+        res = self.client.post(
+            '/api/consulta-rag/',
+            data=json.dumps({'pergunta': 'Quanto gastamos com manutencao e graxa na Iguacu Maquinas?', 'modo': 'ambos'}),
+            content_type='application/json'
+        )
+        self.assertEqual(res.status_code, 200)
+        dados = res.json()
+        self.assertTrue(dados['sucesso'])
+        self.assertIn('rag_simples', dados)
+        self.assertIn('rag_embeddings', dados)
+
+        # Verifica retorno do RAG Simples
+        simples = dados['rag_simples']
+        self.assertTrue(len(simples['documentos_recuperados']) > 0)
+        self.assertIn('IGUAÇU MAQUINAS', simples['resposta'])
+
+        # Verifica retorno do RAG Embeddings (semântico)
+        emb = dados['rag_embeddings']
+        self.assertTrue(len(emb['documentos_recuperados']) > 0)
+        self.assertGreater(emb['dimensao_vetor'], 0)
+        self.assertIn('IGUAÇU MAQUINAS', emb['resposta'])
+
+    def test_api_consulta_rag_semantica_sinonimos(self):
+        """RAG Embeddings deve encontrar registros por aproximação semântica (ex: trator -> manutenção/peças)."""
+        res = self.client.post(
+            '/api/consulta-rag/',
+            data=json.dumps({'pergunta': 'Quais despesas de trator e maquinario temos pendentes?', 'modo': 'embeddings'}),
+            content_type='application/json'
+        )
+        self.assertEqual(res.status_code, 200)
+        dados = res.json()
+        self.assertTrue(dados['sucesso'])
+        self.assertNotIn('rag_simples', dados)
+        self.assertIn('rag_embeddings', dados)
+        docs = dados['rag_embeddings']['documentos_recuperados']
+        self.assertTrue(any('3,086.75' in d['conteudo'] or 'MANUTENÇÃO' in d['conteudo'] for d in docs))
+
