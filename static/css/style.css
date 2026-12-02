@@ -92,6 +92,10 @@ a {
   text-decoration: none;
 }
 
+.hidden {
+  display: none !important;
+}
+
 /* 3. CABEÇALHO SUPERIOR (TOP-NAV) */
 .top-nav {
   height: 56px;

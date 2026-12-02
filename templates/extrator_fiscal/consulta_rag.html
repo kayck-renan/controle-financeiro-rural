@@ -57,7 +57,7 @@
         <h2 class="card-inner-title">Pergunte ao Banco de Dados</h2>
         <p class="card-inner-desc">Digite sua pergunta em linguagem natural para consultar os registros reais via RAG Simples e RAG Embeddings.</p>
       </div>
-      <span class="status-pill-subtle {% if tem_chave_ativa %}pill-income{% else %}tag-neutral{% endif %}">
+      <span id="rag-key-status-pill" class="status-pill-subtle {% if tem_chave_ativa %}pill-income{% else %}tag-neutral{% endif %}">
         {% if tem_chave_ativa %}Gemini LLM Configurado{% else %}Modo Local Resiliente{% endif %}
       </span>
     </div>

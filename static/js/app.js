@@ -123,6 +123,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function atualizarStatusKeyInterface(ativo) {
     const barIndicatorDot = document.getElementById('bar-indicator-dot');
+    const ragKeyStatusPill = document.getElementById('rag-key-status-pill');
+    if (ragKeyStatusPill) {
+      ragKeyStatusPill.className = `status-pill-subtle ${ativo ? 'pill-income' : 'tag-neutral'}`;
+      ragKeyStatusPill.textContent = ativo ? 'Gemini LLM Configurado' : 'Modo Local Resiliente';
+    }
     if (ativo) {
       if (keyLivePill) {
         keyLivePill.classList.add('active');

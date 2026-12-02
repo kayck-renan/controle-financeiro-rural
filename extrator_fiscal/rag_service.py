@@ -6,6 +6,7 @@ import re
 import time
 import unicodedata
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional, Tuple
 
 from .models import Classificacao, MovimentoContas, ParcelaContas, Pessoas
@@ -93,6 +94,12 @@ def _tokenize(text: str, remove_stopwords: bool = True) -> List[str]:
             if len(c) >= 2 or c.isdigit():
                 result.append(c)
     return result
+
+
+def _is_invalid_api_key_error(exc: Exception) -> bool:
+    """Identifica erro definitivo de chave da API Gemini inválida para evitar retentativas inúteis."""
+    msg = str(exc)
+    return "API_KEY_INVALID" in msg or "API key not valid" in msg
 
 
 def _cosine_similarity(vec_a: List[float], vec_b: List[float]) -> float:
@@ -356,7 +363,7 @@ class RuralRAGService:
         from google import genai
 
         client = genai.Client(api_key=api_key.strip())
-        models_to_try = ["text-embedding-004", "gemini-embedding-001"]
+        models_to_try = ["gemini-embedding-001", "text-embedding-004"]
 
         for model_name in models_to_try:
             try:
@@ -377,19 +384,23 @@ class RuralRAGService:
                         missing_texts.append(doc["conteudo"])
 
                 if missing_texts:
-                    # Batch embedding para os documentos ausentes do cache
-                    resp_docs = client.models.embed_content(
-                        model=model_name,
-                        contents=missing_texts,
-                    )
-                    for pos, emb_obj in enumerate(resp_docs.embeddings):
-                        idx = missing_indices[pos]
-                        vec = list(emb_obj.values)
-                        doc_vectors[idx] = vec
-                        content_hash = hashlib.sha256(
-                            f"{model_name}:{docs[idx]['conteudo']}".encode("utf-8")
-                        ).hexdigest()
-                        cls._embedding_cache[docs[idx]["doc_id"]] = (content_hash, vec)
+                    # Batch embedding para os documentos ausentes do cache (máx. 100 por lote)
+                    batch_size = 100
+                    for start in range(0, len(missing_texts), batch_size):
+                        batch_texts = missing_texts[start:start + batch_size]
+                        batch_indices = missing_indices[start:start + batch_size]
+                        resp_docs = client.models.embed_content(
+                            model=model_name,
+                            contents=batch_texts,
+                        )
+                        for pos, emb_obj in enumerate(resp_docs.embeddings):
+                            idx = batch_indices[pos]
+                            vec = list(emb_obj.values)
+                            doc_vectors[idx] = vec
+                            content_hash = hashlib.sha256(
+                                f"{model_name}:{docs[idx]['conteudo']}".encode("utf-8")
+                            ).hexdigest()
+                            cls._embedding_cache[docs[idx]["doc_id"]] = (content_hash, vec)
 
                 # Embedding da pergunta
                 resp_query = client.models.embed_content(
@@ -402,6 +413,8 @@ class RuralRAGService:
                     return query_vec, [v for v in doc_vectors if v is not None], model_name
             except Exception as exc:
                 logger.warning("Embedding Gemini (%s) falhou: %s", model_name, exc)
+                if _is_invalid_api_key_error(exc):
+                    break
                 continue
 
         return None
@@ -583,6 +596,8 @@ class RuralRAGService:
                             }
                     except Exception as model_err:
                         logger.warning("LLM %s falhou na consulta RAG: %s", model_name, model_err)
+                        if _is_invalid_api_key_error(model_err):
+                            break
                         continue
             except Exception as exc:
                 logger.warning("Falha ao chamar Gemini LLM no RAG: %s", exc)
@@ -653,32 +668,53 @@ class RuralRAGService:
             "total_documentos_indexados": len(docs),
         }
 
+        rag_simples = None
+        rag_emb = None
+
         if modo in ("simples", "ambos"):
             rag_simples = cls.buscar_rag_simples(pergunta_limpa, docs, top_k=top_k)
+
+        if modo in ("embeddings", "ambos"):
+            rag_emb = cls.buscar_rag_embeddings(
+                pergunta_limpa, docs, api_key=api_key, top_k=top_k
+            )
+
+        if rag_simples is not None and rag_emb is not None:
+            # Executa as duas elaborações LLM em paralelo para reduzir latência em serverless
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                fut_simples = executor.submit(
+                    cls.gerar_resposta_llm,
+                    pergunta_limpa,
+                    rag_simples["documentos_recuperados"],
+                    "RAG Simples (Busca Lexical)",
+                    api_key,
+                )
+                fut_emb = executor.submit(
+                    cls.gerar_resposta_llm,
+                    pergunta_limpa,
+                    rag_emb["documentos_recuperados"],
+                    "RAG Embeddings (Busca Semântica Vetorial)",
+                    api_key,
+                )
+                llm_simples = fut_simples.result()
+                llm_emb = fut_emb.result()
+            resultado["rag_simples"] = {**rag_simples, **llm_simples}
+            resultado["rag_embeddings"] = {**rag_emb, **llm_emb}
+        elif rag_simples is not None:
             llm_simples = cls.gerar_resposta_llm(
                 pergunta_limpa,
                 rag_simples["documentos_recuperados"],
                 tipo_rag="RAG Simples (Busca Lexical)",
                 api_key=api_key,
             )
-            resultado["rag_simples"] = {
-                **rag_simples,
-                **llm_simples,
-            }
-
-        if modo in ("embeddings", "ambos"):
-            rag_emb = cls.buscar_rag_embeddings(
-                pergunta_limpa, docs, api_key=api_key, top_k=top_k
-            )
+            resultado["rag_simples"] = {**rag_simples, **llm_simples}
+        elif rag_emb is not None:
             llm_emb = cls.gerar_resposta_llm(
                 pergunta_limpa,
                 rag_emb["documentos_recuperados"],
                 tipo_rag="RAG Embeddings (Busca Semântica Vetorial)",
                 api_key=api_key,
             )
-            resultado["rag_embeddings"] = {
-                **rag_emb,
-                **llm_emb,
-            }
+            resultado["rag_embeddings"] = {**rag_emb, **llm_emb}
 
         return resultado
