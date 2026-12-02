@@ -577,7 +577,12 @@ class RuralRAGService:
                 from google.genai import types
 
                 client = genai.Client(api_key=effective_key)
-                for model_name in ("gemini-2.5-flash", "gemini-1.5-flash"):
+                for model_name in (
+                    "gemini-3.5-flash-lite",
+                    "gemini-flash-lite-latest",
+                    "gemini-3.5-flash",
+                    "gemini-2.5-flash",
+                ):
                     try:
                         resp = client.models.generate_content(
                             model=model_name,

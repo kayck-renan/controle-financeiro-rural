@@ -89,41 +89,41 @@ class GeminiExtractionService:
                 from google.genai import types
 
                 client = genai.Client(api_key=effective_key.strip())
-                
-                # Tenta modelo gemini-2.5-flash ou fallback para gemini-1.5-flash
+
                 prompt = (
                     "Analise esta Nota Fiscal Eletrônica (DANFE) em anexo. "
                     "Extraia todos os campos mandatórios (Fornecedor, Faturado, NF, Emissão, "
                     "Produtos, Parcelas, Vencimento, Valor Total) e classifique a despesa nas 9 categorias oficiais."
                 )
 
-                try:
-                    response = client.models.generate_content(
-                        model="gemini-2.5-flash",
-                        contents=[
-                            types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
-                            prompt
-                        ],
-                        config=types.GenerateContentConfig(
-                            response_mime_type="application/json",
-                            system_instruction=SYSTEM_INSTRUCTION,
-                            temperature=0.1
+                response = None
+                last_model_err = None
+                for model_name in (
+                    "gemini-3.5-flash-lite",
+                    "gemini-flash-lite-latest",
+                    "gemini-3.5-flash",
+                    "gemini-2.5-flash",
+                ):
+                    try:
+                        response = client.models.generate_content(
+                            model=model_name,
+                            contents=[
+                                types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
+                                prompt,
+                            ],
+                            config=types.GenerateContentConfig(
+                                response_mime_type="application/json",
+                                system_instruction=SYSTEM_INSTRUCTION,
+                                temperature=0.1,
+                            ),
                         )
-                    )
-                except Exception as model_err:
-                    logger.warning(f"Tentativa com gemini-2.5-flash falhou ({model_err}), tentando gemini-1.5-flash...")
-                    response = client.models.generate_content(
-                        model="gemini-1.5-flash",
-                        contents=[
-                            types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
-                            prompt
-                        ],
-                        config=types.GenerateContentConfig(
-                            response_mime_type="application/json",
-                            system_instruction=SYSTEM_INSTRUCTION,
-                            temperature=0.1
-                        )
-                    )
+                        break
+                    except Exception as model_err:
+                        last_model_err = model_err
+                        logger.warning(f"Tentativa com {model_name} falhou ({model_err}), tentando próximo modelo...")
+
+                if response is None:
+                    raise last_model_err or RuntimeError("Nenhum modelo Gemini disponível respondeu.")
 
                 text_resp = response.text.strip()
                 # Remove eventuais tags de markdown caso o modelo as inclua
